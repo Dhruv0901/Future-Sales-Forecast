@@ -1,0 +1,38 @@
+project_name: future-sales-forecast
+timezone: Australia/Sydney
+seed: 42
+dataset_version: kaggle-synthetic-retail-1p2m-v1
+tracking_uri: mlruns
+registered_model_name: future_sales_forecast_xgb
+
+paths:
+  raw_dir: data/raw
+  prepared_dir: data/interim
+  logs_dir: logs
+  output_csv_dir: outputs/csv
+  output_audit_dir: outputs/audits
+  output_manifest_dir: outputs/manifests
+
+dataset:
+  source: Synthetic Retail Dataset - 1.2M Transactions on Kaggle
+  kaggle_dataset: amirkhanh/synthetic-retail-dataset-1-2m-transactions
+  source_extract_dir: kaggle-synthetic-retail
+  product_limit: 150
+
+training:
+  validation_months: 3
+  min_history_months: 6
+  feature_selection:
+    min_abs_correlation: 0.05
+    max_features: 8
+  xgboost:
+    n_estimators: 250
+    max_depth: 6
+    learning_rate: 0.05
+    subsample: 0.9
+    colsample_bytree: 0.9
+
+business_rules:
+  safety_stock_ratio: 0.15
+  minimum_safety_stock: 5
+  round_to_int: true
