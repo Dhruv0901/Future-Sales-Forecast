@@ -1,3 +1,5 @@
+data
+
 __pycache__/
 *.pyc
 .venv/
@@ -11,4 +13,4 @@ mlruns/
 models/
 reports/
 dvclive/
-data
+
