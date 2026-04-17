@@ -8,7 +8,7 @@ logs/
 .dvc/tmp/
 .mlflow_tmp/
 mlruns/
-data/processed/
 models/
 reports/
 dvclive/
+data
