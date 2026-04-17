@@ -1,60 +1,90 @@
 # Future Sales Forecast
 
-This project analyses future retail sales demand with a focus on identifying patterns, key product indicators, and other factors influencing inventory planning. The goal is to provide insights into how sales, promotions, pricing, and inventory variables impact future demand.
+An end-to-end retail demand forecasting project built on a synthetic Kaggle retail dataset with ~1.2M transactions.  
+The goal of this project is to predict future product-level sales using historical demand, pricing, inventory, promotions, and calendar-aware time series features.
 
-## Project Structure
-
-### Data Files
-
-1. `data/raw/*.csv`
-Contains product, sales, inventory, and promotion data used for forecasting future sales demand.
+This project focuses on turning raw transactional retail data into a structured forecasting workflow that is reproducible, explainable, and suitable for experimentation with modern machine learning pipelines.
 
 ---
 
-### Pipeline
+## Current Validation Metrics
 
-1. `src/data_ingestion.py`
-Loads the retail dataset, validates it, builds the modeling frame, and creates train/test splits.
+The current best validation metrics are:
 
-2. `src/feature_selection.py`
-Selects the most relevant numeric features using correlation-based filtering.
-
-3. `src/model_training.py`
-Trains the forecasting model and saves it under `models/model.pkl`.
-
-4. `src/model_evaluation.py`
-Evaluates the saved model, writes `reports/metrics.json`, and tracks the run with MLflow.
-
-5. `data/raw/external_signals.csv`
-Optional monthly external signal file. Add columns keyed by `month_start` and optionally `product_id` to extend the forecasting frame with richer history or outside signal.
+| Metric | Value |
+|--------|-------|
+| Val RMSE | **387.30** |
+| Val R² | **0.9074** |
+| Val MAE | **47.74** |
+| Val MAPE | **0.0179** |
 
 ---
 
-## Tools and Technologies
 
-- Python: For data processing and model training.
-- Pandas: Data cleaning and manipulation.
-- Scikit-learn: Data splitting and evaluation metrics.
-- XGBoost: Regression model training.
-- MLflow: Experiment tracking.
-- DVC: Pipeline stage orchestration.
+RMSE was really high but rest of the metrices were pretty ok implying there might be few outliners possibly because of seasonal spike in purchases.
+In this project, that behaviour likely comes from:
+
+- high-volume demand spikes
+- rare promotion-driven sales jumps
+- skewed product demand distribution
+- a small number of difficult product-month combinations
+
+
+### Strengths
+- the model captures broad demand patterns very well
+- time series features are contributing meaningful predictive power
+- the forecasting setup is realistic enough to show business relevance
+- the model clearly improves over weaker baselines
+
+### Limitations affecting error behaviour
+- the current pipeline aggregates rich transaction-level data into product-month rows
+- some signal is lost during aggregation, especially store-level variation
+- spike months are harder to forecast than normal-demand months
+
+This means the current pipeline is already strong, but there is still room to reduce extreme misses.
 
 ---
 
-## Usage
+## Trade-offs
 
-### Prerequisites
 
-1. Python 3.x installed on your system.
-2. Required Python libraries:
-   - `pandas`
-   - `scikit-learn`
-   - `xgboost`
-   - `mlflow`
-   - `pyyaml`
+### 1. Product-month aggregation vs richer granularity
+The current setup forecasts at the **product-month** level.
 
-Install dependencies using:
+#### Benefit:
+- simpler pipeline
+- faster experimentation
+- smaller training set
+- easier feature engineering
 
-```bash
-pip install -r requirements.txt
-```
+#### Cost:
+- store-level demand patterns are lost
+- local spikes and geographic variation are smoothed out
+- extreme events become harder to explain
+
+---
+
+### 2. Global model vs segmented models
+The current project uses a single forecasting model across products.
+
+#### Benefit:
+- easier to maintain
+- learns shared behaviour across products
+- simpler deployment path
+
+#### Cost:
+- high-volume and low-volume products behave differently
+- one model may not fit all demand regimes equally well
+- extreme rows can inflate RMSE
+
+---
+
+## Future Improvements
+
+The next strongest directions for improvement are:
+
+- given poor RMSE performance, the best course of action can be to train on different seasons to pin-point spikes
+- training on a larger product set
+- trying segmented models for high-volume vs low-volume products if different seasons aren't the right choice 
+
+---
