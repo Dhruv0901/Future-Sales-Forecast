@@ -1,7 +1,0 @@
-{
-  "dataset_version": "kaggle-synthetic-retail-1p2m-v1",
-  "source": "Synthetic Retail Dataset - 1.2M Transactions on Kaggle",
-  "kaggle_dataset": "amirkhanh/synthetic-retail-dataset-1-2m-transactions",
-  "source_extract_dir": "data\\raw\\kaggle-synthetic-retail",
-  "product_limit": 150
-}
