@@ -1,33 +1,60 @@
 # Future Sales Forecast
 
-This repository keeps the workflow simple:
+This project analyses future retail sales demand with a focus on identifying patterns, key product indicators, and other factors influencing inventory planning. The goal is to provide insights into how sales, promotions, pricing, and inventory variables impact future demand.
 
-- `src/ingest.py` extracts and reshapes the Kaggle source data
-- `src/feature_selection.py` preprocesses the data, selects useful numeric features with a correlation matrix, and saves prepared datasets under `data/interim/`
-- `src/model_training.py` trains models from the saved prepared data
-- `src/model_evaluation.py` evaluates predictions and writes outputs
-- `run_pipeline.py` runs the flow in order
+## Project Structure
 
-## Data flow
+### Data Files
 
-1. Raw Kaggle files are transformed into `data/raw/*.csv`
-2. Prepared modeling data is written to `data/interim/training_frame.csv` and `data/interim/future_frame.csv`
-3. Selected columns are saved to `data/interim/feature_selection.json`
-4. Training and evaluation read the prepared data and produce forecast outputs
+1. `data/raw/*.csv`
+Contains product, sales, inventory, and promotion data used for forecasting future sales demand.
 
-## Data source
+---
 
-The project targets the Kaggle dataset [Synthetic Retail Dataset - 1.2M Transactions](https://www.kaggle.com/datasets/amirkhanh/synthetic-retail-dataset-1-2m-transactions). Extract these files under `data/raw/kaggle-synthetic-retail/`:
+### Pipeline
 
-- `store_master.csv`
-- `sku_master.csv`
-- `sales_transactions.csv`
-- `inventory_snapshot.csv`
-- `promotions.csv`
+1. `src/data_ingestion.py`
+Loads the retail dataset, validates it, builds the modeling frame, and creates train/test splits.
 
-## Output contract
+2. `src/feature_selection.py`
+Selects the most relevant numeric features using correlation-based filtering.
 
-Each successful run writes `outputs/csv/forecast-<next_month>.csv` with exactly two columns:
+3. `src/model_training.py`
+Trains the forecasting model and saves it under `models/model.pkl`.
 
-1. `product_name`
-2. `amount_to_be_bought`
+4. `src/model_evaluation.py`
+Evaluates the saved model, writes `reports/metrics.json`, and tracks the run with MLflow.
+
+5. `data/raw/external_signals.csv`
+Optional monthly external signal file. Add columns keyed by `month_start` and optionally `product_id` to extend the forecasting frame with richer history or outside signal.
+
+---
+
+## Tools and Technologies
+
+- Python: For data processing and model training.
+- Pandas: Data cleaning and manipulation.
+- Scikit-learn: Data splitting and evaluation metrics.
+- XGBoost: Regression model training.
+- MLflow: Experiment tracking.
+- DVC: Pipeline stage orchestration.
+
+---
+
+## Usage
+
+### Prerequisites
+
+1. Python 3.x installed on your system.
+2. Required Python libraries:
+   - `pandas`
+   - `scikit-learn`
+   - `xgboost`
+   - `mlflow`
+   - `pyyaml`
+
+Install dependencies using:
+
+```bash
+pip install -r requirements.txt
+```

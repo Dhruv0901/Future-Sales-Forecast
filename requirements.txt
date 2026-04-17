@@ -4,3 +4,4 @@ pandas>=2.2
 PyYAML>=6.0
 scikit-learn>=1.5
 xgboost>=2.1
+dvc>=3.60

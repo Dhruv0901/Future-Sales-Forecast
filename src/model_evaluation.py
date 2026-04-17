@@ -1,164 +1,144 @@
-from __future__ import annotations
-
-from datetime import datetime, timezone
-import hashlib
 import json
 import logging
-import math
-from pathlib import Path
-from zoneinfo import ZoneInfo
+import os
+import pickle
+import tempfile
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, mean_squared_error
+import mlflow
+import yaml
+from sklearn.metrics import mean_absolute_error as mae
+from sklearn.metrics import mean_absolute_percentage_error as mape
+from sklearn.metrics import r2_score as r2
+from sklearn.metrics import root_mean_squared_error as rmse
 
-from src.model_training import CandidateModel, log_champion_to_mlflow
+log_dir = "logs"
+os.makedirs(log_dir, exist_ok=True)
+logger = logging.getLogger("model_evaluation")
+logger.setLevel("DEBUG")
+console_handler = logging.StreamHandler()
+console_handler.setLevel("DEBUG")
+log_file_path = os.path.join(log_dir, "model_evaluation.log")
+file_handler = logging.FileHandler(log_file_path)
+file_handler.setLevel("DEBUG")
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+console_handler.setFormatter(formatter)
+file_handler.setFormatter(formatter)
+if not logger.handlers:
+    logger.addHandler(console_handler)
+    logger.addHandler(file_handler)
 
-logger = logging.getLogger(__name__)
+
+def load_params(params_path: str) -> dict:
+    """Load parameters from a YAML file."""
+    try:
+        with open(params_path, "r", encoding="utf-8") as file:
+            params = yaml.safe_load(file)
+        logger.debug("Parameters retrieved from %s", params_path)
+        return params
+    except FileNotFoundError:
+        logger.error("File not found: %s", params_path)
+        raise
+    except yaml.YAMLError as error:
+        logger.error("YAML error: %s", error)
+        raise
 
 
-def evaluate_predictions(validation_frame: pd.DataFrame, candidates: list[CandidateModel]) -> dict[str, dict[str, float]]:
-    evaluation: dict[str, dict[str, float]] = {}
-    y_true = validation_frame["monthly_sales"]
+def load_model(file_path: str):
+    """Load the trained model from a file."""
+    try:
+        with open(file_path, "rb") as file:
+            model = pickle.load(file)
+        logger.debug("Model loaded from %s", file_path)
+        return model
+    except FileNotFoundError:
+        logger.error("File not found: %s", file_path)
+        raise
 
-    for candidate in candidates:
-        preds = candidate.model.predict(validation_frame[candidate.feature_columns])
-        signed_recommendations = preds - validation_frame["inventory_units"]
-        evaluation[candidate.name] = {
-            "rmse": float(np.sqrt(mean_squared_error(y_true, preds))),
-            "mae": float(mean_absolute_error(y_true, preds)),
-            "negative_recommendations": float((signed_recommendations < 0).sum()),
-            "overbuy_risk": float((signed_recommendations < -20).mean()),
-            "stockout_risk": float((signed_recommendations > 0).mean()),
+
+def load_data(file_path: str) -> pd.DataFrame:
+    """Load data from a CSV file."""
+    try:
+        df = pd.read_csv(file_path)
+        logger.debug("Data loaded from %s", file_path)
+        return df
+    except pd.errors.ParserError as error:
+        logger.error("Failed to parse the CSV file: %s", error)
+        raise
+
+
+def evaluate_model(model, X_test: np.ndarray, y_test: np.ndarray) -> dict:
+    """Evaluate the model and return the evaluation metrics."""
+    try:
+        predictions = model.predict(X_test)
+        metrics_dict = {
+            "Val RMSE": float(rmse(y_test, predictions)),
+            "Val R2": float(r2(y_test, predictions)),
+            "Val MAE": float(mae(y_test, predictions)),
+            "Val MAPE": float(mape(y_test, predictions)),
         }
-    logger.info("evaluated candidates: %s", evaluation)
-    return evaluation
+        logger.debug("Model evaluation metrics calculated")
+        return metrics_dict
+    except Exception as error:
+        logger.error("Error during model evaluation: %s", error)
+        raise
 
 
-def choose_champion(candidates: list[CandidateModel], evaluation: dict[str, dict[str, float]]) -> CandidateModel:
-    champion = sorted(candidates, key=lambda candidate: evaluation[candidate.name]["rmse"])[0]
-    logger.info("selected champion model: %s", champion.name)
-    return champion
+def save_metrics(metrics: dict, file_path: str) -> None:
+    """Save the evaluation metrics to a JSON file."""
+    try:
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as file:
+            json.dump(metrics, file, indent=4)
+        logger.debug("Metrics saved to %s", file_path)
+    except Exception as error:
+        logger.error("Error occurred while saving the metrics: %s", error)
+        raise
 
 
-def create_forecast_frame(scored_frame: pd.DataFrame, params: dict) -> pd.DataFrame:
-    ratio = float(params["business_rules"]["safety_stock_ratio"])
-    minimum = int(params["business_rules"]["minimum_safety_stock"])
-    forecast = scored_frame.copy()
-    forecast["safety_stock"] = forecast["predicted_demand"].apply(lambda value: max(minimum, math.ceil(value * ratio)))
-    forecast["amount_to_be_bought"] = forecast["predicted_demand"] + forecast["safety_stock"] - forecast["inventory_units"]
-    if params["business_rules"].get("round_to_int", True):
-        forecast["amount_to_be_bought"] = forecast["amount_to_be_bought"].round().astype(int)
-    return forecast.loc[:, ["product_name", "amount_to_be_bought"]]
+def log_experiment(model, metrics: dict, params: dict) -> None:
+    temp_root = os.path.abspath(".mlflow_tmp")
+    os.makedirs(temp_root, exist_ok=True)
+    os.environ["TMP"] = temp_root
+    os.environ["TEMP"] = temp_root
+    tempfile.tempdir = temp_root
+
+    mlflow.set_tracking_uri(params["mlflow"]["tracking_uri"])
+    mlflow.set_experiment(params["mlflow"]["experiment_name"])
+    with mlflow.start_run(run_name="xgboost") as run:
+        mlflow.log_params(
+            {
+                "dataset_source": params["dataset"]["source"],
+                "dataset_version": params["dataset"]["dataset_version"],
+                **params["model_training"],
+            }
+        )
+        mlflow.log_metrics(metrics)
+
+        artifact_dir = os.path.join(temp_root, "artifacts")
+        os.makedirs(artifact_dir, exist_ok=True)
+        artifact_path = os.path.join(artifact_dir, "model.pkl")
+        with open(artifact_path, "wb") as file:
+            pickle.dump(model, file)
+        mlflow.log_artifact(artifact_path, artifact_path="model")
+        logger.debug("MLflow run completed with run_id=%s", run.info.run_id)
 
 
-def create_audit_frame(scored_frame: pd.DataFrame, forecast_frame: pd.DataFrame, evaluation: dict, champion: CandidateModel) -> pd.DataFrame:
-    audit = scored_frame.copy()
-    audit["amount_to_be_bought"] = forecast_frame["amount_to_be_bought"]
-    audit["champion_model"] = champion.name
-    audit["champion_rmse"] = evaluation[champion.name]["rmse"]
-    return audit
+def main():
+    try:
+        params = load_params(params_path="params.yaml")
+        model = load_model("./models/model.pkl")
+        test_data = load_data("./data/processed/test.csv")
+        X_test = test_data.iloc[:, :-1].values
+        y_test = test_data.iloc[:, -1].values
+        metrics = evaluate_model(model, X_test, y_test)
+        log_experiment(model, metrics, params)
+        save_metrics(metrics, "reports/metrics.json")
+    except Exception as error:
+        logger.error("Failed to complete the model evaluation process: %s", error)
+        print(f"Error: {error}")
 
 
-def write_outputs(
-    params: dict,
-    raw_data: dict[str, pd.DataFrame],
-    training_frame: pd.DataFrame,
-    forecast_frame: pd.DataFrame,
-    audit_frame: pd.DataFrame,
-    evaluation: dict[str, dict[str, float]],
-    champion: CandidateModel,
-) -> None:
-    ensure_directories(params["paths"].values())
-    run_id = build_run_id()
-    logger = build_logger(Path(params["paths"]["logs_dir"]) / f"{run_id}.log")
-
-    forecast_path = Path(params["paths"]["output_csv_dir"]) / next_month_filename(params["timezone"])
-    audit_path = Path(params["paths"]["output_audit_dir"]) / f"{run_id}-audit.csv"
-    manifest_path = Path(params["paths"]["output_manifest_dir"]) / f"{run_id}.json"
-
-    forecast_frame.to_csv(forecast_path, index=False)
-    audit_frame.to_csv(audit_path, index=False)
-
-    champion = log_champion_to_mlflow(champion, evaluation, params, training_frame)
-
-    manifest = {
-        "run_id": run_id,
-        "target_month_start": target_month_start(params["timezone"]).isoformat(),
-        "data_source": params["dataset"]["source"],
-        "dataset_version": params["dataset_version"],
-        "forecast_csv": str(forecast_path),
-        "audit_csv": str(audit_path),
-        "forecast_hash": file_sha256(forecast_path),
-        "model_name": champion.name,
-        "model_uri": champion.model_uri,
-        "mlflow_run_id": champion.run_id,
-        "evaluation": evaluation[champion.name],
-        "row_counts": {
-            "products": len(raw_data["products"]),
-            "sales": len(raw_data["sales"]),
-            "training": len(training_frame),
-            "forecast": len(forecast_frame),
-        },
-    }
-    write_json(manifest_path, manifest)
-    logger.info(
-        "write_outputs succeeded | run_id=%s dataset_version=%s forecast_path=%s audit_path=%s manifest_path=%s",
-        run_id,
-        params["dataset_version"],
-        forecast_path,
-        audit_path,
-        manifest_path,
-    )
-
-
-def ensure_directories(paths) -> None:
-    for path in paths:
-        Path(path).mkdir(parents=True, exist_ok=True)
-
-
-def file_sha256(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(8192), b""):
-            digest.update(chunk)
-    return f"sha256:{digest.hexdigest()}"
-
-
-def write_json(path: str | Path, payload: dict) -> None:
-    with Path(path).open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, default=str)
-
-
-def build_run_id() -> str:
-    return datetime.now(timezone.utc).strftime("fsf-%Y%m%d-%H%M%S")
-
-
-def build_logger(path: Path) -> logging.Logger:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    logger = logging.getLogger(f"future_sales_forecast.{path.stem}")
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
-
-    if logger.handlers:
-        return logger
-
-    handler = logging.FileHandler(path, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logger.addHandler(handler)
-    return logger
-
-
-def now_in_timezone(timezone_name: str) -> datetime:
-    return datetime.now(ZoneInfo(timezone_name))
-
-
-def target_month_start(timezone_name: str):
-    now = now_in_timezone(timezone_name)
-    year = now.year + (1 if now.month == 12 else 0)
-    month = 1 if now.month == 12 else now.month + 1
-    return datetime(year=year, month=month, day=1, tzinfo=now.tzinfo).date()
-
-
-def next_month_filename(timezone_name: str) -> str:
-    return f"forecast-{target_month_start(timezone_name).strftime('%B').lower()}.csv"
+if __name__ == "__main__":
+    main()

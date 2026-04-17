@@ -90,7 +90,8 @@ def prepare_kaggle_dataset(paths: RawPaths, metadata_path: Path, params: dict) -
         "source": dataset_cfg["source"],
         "kaggle_dataset": dataset_cfg["kaggle_dataset"],
         "source_extract_dir": str(resolved_source_dir),
-        "product_limit": int(dataset_cfg["product_limit"]),
+        "product_limit": int(dataset_cfg.get("product_limit", 150)),
+        "min_history_months": int(params["training"].get("min_history_months", 6)),
     }
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     logger.info(
@@ -132,8 +133,8 @@ def load_kaggle_source_tables(source_dir: Path) -> dict[str, pd.DataFrame]:
 
 def transform_kaggle_retail_to_raw_tables(source_tables: dict[str, pd.DataFrame], params: dict) -> dict[str, pd.DataFrame]:
     dataset_cfg = params["dataset"]
-    product_limit = int(dataset_cfg["product_limit"])
-    min_history_months = int(params["training"]["min_history_months"])
+    product_limit = int(dataset_cfg.get("product_limit", 150))
+    min_history_months = int(params["training"].get("min_history_months", 6))
 
     sales = clean_kaggle_sales(source_tables["sales"])
     products = clean_kaggle_products(source_tables["products"])
@@ -149,7 +150,7 @@ def transform_kaggle_retail_to_raw_tables(source_tables: dict[str, pd.DataFrame]
         .query("active_months >= @min_history_months")
         .sort_values(["active_months", "total_units"], ascending=[False, False])
     )
-    selected_product_ids = ranked_products["product_id"].head(product_limit)
+    selected_product_ids = ranked_products["product_id"] if product_limit <= 0 else ranked_products["product_id"].head(product_limit)
     if selected_product_ids.empty:
         raise ValueError("No Kaggle products met the minimum history requirement.")
 
@@ -441,3 +442,22 @@ def load_raw_data(paths: RawPaths) -> dict[str, pd.DataFrame]:
     }
     logger.info("loaded raw data | %s", {name: len(frame) for name, frame in raw_data.items()})
     return raw_data
+
+
+def load_external_signals(path: str | Path) -> pd.DataFrame | None:
+    signal_path = Path(path)
+    if not signal_path.exists():
+        logger.info("no external signals file found at %s", signal_path)
+        return None
+
+    external = pd.read_csv(signal_path, parse_dates=["month_start"])
+    required = {"month_start"}
+    missing = required.difference(external.columns)
+    if missing:
+        raise ValueError(f"external signals file is missing columns: {sorted(missing)}")
+
+    if "product_id" in external.columns:
+        external["product_id"] = external["product_id"].astype(str).str.strip()
+
+    logger.info("loaded external signals | rows=%s path=%s", len(external), signal_path)
+    return external

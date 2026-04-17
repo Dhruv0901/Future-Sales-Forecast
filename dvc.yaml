@@ -1,0 +1,61 @@
+stages:
+  data_ingestion:
+    cmd: python src/data_ingestion.py
+    deps:
+      - src/data_ingestion.py
+      - src/ingest.py
+      - src/feature_selection.py
+      - params.yaml
+      - data/raw/external_signals.csv
+    params:
+      - data_ingestion.test_size
+      - data_ingestion.split_strategy
+      - data_ingestion.time_holdout_months
+      - data_ingestion.target_variable
+    outs:
+      - data/raw/train.csv
+      - data/raw/test.csv
+
+  feature_selection:
+    cmd: python src/feature_selection.py
+    deps:
+      - data/raw/train.csv
+      - data/raw/test.csv
+      - src/feature_selection.py
+      - params.yaml
+      - data/raw/external_signals.csv
+    params:
+      - feature_selection.TOP_K
+      - feature_selection.MIN_ABS_CORR
+      - feature_selection.CORR_METHOD
+      - data_ingestion.target_variable
+    outs:
+      - data/processed
+
+  model_training:
+    cmd: python src/model_training.py
+    deps:
+      - data/processed/train.csv
+      - src/model_training.py
+      - params.yaml
+    params:
+      - model_training.model_subsample
+      - model_training.model_n_estimators
+      - model_training.model_min_child_weight
+      - model_training.model_max_depth
+      - model_training.model_learning_rate
+      - model_training.model_colsample_bytree
+      - model_training.random_state
+      - model_training.n_jobs
+    outs:
+      - models/model.pkl
+
+  model_evaluation:
+    cmd: python src/model_evaluation.py
+    deps:
+      - models/model.pkl
+      - data/processed/test.csv
+      - src/model_evaluation.py
+      - params.yaml
+    metrics:
+      - reports/metrics.json

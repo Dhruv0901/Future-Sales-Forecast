@@ -1,0 +1,129 @@
+schema: '2.0'
+stages:
+  data_ingestion:
+    cmd: python src/data_ingestion.py
+    deps:
+    - path: data/raw/external_signals.csv
+      hash: md5
+      md5: 0394e1872593860c5903c56d125a1de5
+      size: 104
+    - path: params.yaml
+      hash: md5
+      md5: 8fbc7fd945b76b54e857bfb8c130eace
+      size: 761
+    - path: src/data_ingestion.py
+      hash: md5
+      md5: bf42dc283764f29cbe9b3851ddb2bb13
+      size: 6604
+    - path: src/feature_selection.py
+      hash: md5
+      md5: a383215d173baac4cc43be0302cc60be
+      size: 12892
+    - path: src/ingest.py
+      hash: md5
+      md5: 7a7effb8c82cbff48465a1638a8fd066
+      size: 21327
+    params:
+      params.yaml:
+        data_ingestion.split_strategy: time_based
+        data_ingestion.target_variable: monthly_sales
+        data_ingestion.test_size: 0.2
+        data_ingestion.time_holdout_months: 2
+    outs:
+    - path: data/raw/test.csv
+      hash: md5
+      md5: e7d4c195390eb9dbe54b52dbdff327e3
+      size: 216098
+    - path: data/raw/train.csv
+      hash: md5
+      md5: d0a6018a549d4f95069c48c61c1d5dd4
+      size: 421464
+  feature_selection:
+    cmd: python src/feature_selection.py
+    deps:
+    - path: data/raw/external_signals.csv
+      hash: md5
+      md5: 0394e1872593860c5903c56d125a1de5
+      size: 104
+    - path: data/raw/test.csv
+      hash: md5
+      md5: e7d4c195390eb9dbe54b52dbdff327e3
+      size: 216098
+    - path: data/raw/train.csv
+      hash: md5
+      md5: d0a6018a549d4f95069c48c61c1d5dd4
+      size: 421464
+    - path: params.yaml
+      hash: md5
+      md5: 8fbc7fd945b76b54e857bfb8c130eace
+      size: 761
+    - path: src/feature_selection.py
+      hash: md5
+      md5: a383215d173baac4cc43be0302cc60be
+      size: 12892
+    params:
+      params.yaml:
+        data_ingestion.target_variable: monthly_sales
+        feature_selection.CORR_METHOD: spearman
+        feature_selection.MIN_ABS_CORR: 0.0
+        feature_selection.TOP_K: 48
+    outs:
+    - path: data/processed
+      hash: md5
+      md5: fac5f2b562929ee0b07a9e76cdc89d0c.dir
+      size: 439154
+      nfiles: 2
+  model_training:
+    cmd: python src/model_training.py
+    deps:
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 82eae9345a7a99fe45d3b024231a8861
+      size: 289616
+    - path: params.yaml
+      hash: md5
+      md5: 8fbc7fd945b76b54e857bfb8c130eace
+      size: 761
+    - path: src/model_training.py
+      hash: md5
+      md5: 387f90f19b27f6612a06aa0559106000
+      size: 4554
+    params:
+      params.yaml:
+        model_training.model_colsample_bytree: 1.0
+        model_training.model_learning_rate: 0.03
+        model_training.model_max_depth: 4
+        model_training.model_min_child_weight: 1
+        model_training.model_n_estimators: 1500
+        model_training.model_subsample: 1.0
+        model_training.n_jobs: 1
+        model_training.random_state: 42
+    outs:
+    - path: models/model.pkl
+      hash: md5
+      md5: ae7a3613c89577def869c7685692d04d
+      size: 1872797
+  model_evaluation:
+    cmd: python src/model_evaluation.py
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: 0363ce4538c5faf8618b992c6b520f9f
+      size: 149538
+    - path: models/model.pkl
+      hash: md5
+      md5: ae7a3613c89577def869c7685692d04d
+      size: 1872797
+    - path: params.yaml
+      hash: md5
+      md5: 8fbc7fd945b76b54e857bfb8c130eace
+      size: 761
+    - path: src/model_evaluation.py
+      hash: md5
+      md5: 84b8bae7827cc4f8a09c64bdbadfbe25
+      size: 4988
+    outs:
+    - path: reports/metrics.json
+      hash: md5
+      md5: 71eb315801ae76eeb6c11b0e36651ed3
+      size: 147

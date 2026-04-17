@@ -4,3 +4,11 @@ __pycache__/
 mlruns/
 outputs/
 logs/
+.dvc/cache/
+.dvc/tmp/
+.mlflow_tmp/
+mlruns/
+data/processed/
+models/
+reports/
+dvclive/

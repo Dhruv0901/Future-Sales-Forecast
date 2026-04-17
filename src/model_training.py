@@ -1,119 +1,124 @@
-from __future__ import annotations
-
-from dataclasses import dataclass
 import logging
 import os
-from pathlib import Path
 import pickle
-import tempfile
-from typing import Any
 
-import mlflow
+import numpy as np
 import pandas as pd
-from sklearn.ensemble import GradientBoostingRegressor
+import yaml
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from xgboost import XGBRegressor
 
-try:
-    from xgboost import XGBRegressor
-except ModuleNotFoundError:  # pragma: no cover
-    XGBRegressor = None
+log_dir = "logs"
+os.makedirs(log_dir, exist_ok=True)
+logger = logging.getLogger("model_training")
+logger.setLevel("DEBUG")
+console_handler = logging.StreamHandler()
+console_handler.setLevel("DEBUG")
+log_file_path = os.path.join(log_dir, "model_training.log")
+file_handler = logging.FileHandler(log_file_path)
+file_handler.setLevel("DEBUG")
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+console_handler.setFormatter(formatter)
+file_handler.setFormatter(formatter)
+if not logger.handlers:
+    logger.addHandler(console_handler)
+    logger.addHandler(file_handler)
 
 
-logger = logging.getLogger(__name__)
+def load_params(params_path: str) -> dict:
+    """Load parameters from a YAML file."""
+    try:
+        with open(params_path, "r", encoding="utf-8") as file:
+            params = yaml.safe_load(file)
+        logger.debug("Parameters retrieved from %s", params_path)
+        return params
+    except FileNotFoundError:
+        logger.error("File not found: %s", params_path)
+        raise
+    except yaml.YAMLError as error:
+        logger.error("YAML error: %s", error)
+        raise
 
 
-@dataclass
-class CandidateModel:
-    name: str
-    model: Any
-    feature_columns: list[str]
-    run_id: str | None = None
-    model_uri: str | None = None
+def load_data(file_path: str) -> pd.DataFrame:
+    """Load data from a CSV file."""
+    try:
+        df = pd.read_csv(file_path)
+        logger.debug("Data loaded from %s with shape %s", file_path, df.shape)
+        return df
+    except pd.errors.ParserError as error:
+        logger.error("Failed to parse the CSV file: %s", error)
+        raise
+    except FileNotFoundError as error:
+        logger.error("File not found: %s", error)
+        raise
 
 
-def train_candidates(prepared_data: dict[str, object], params: dict) -> tuple[list[CandidateModel], pd.DataFrame]:
-    training_frame = prepared_data["training_frame"]
-    feature_columns = prepared_data["selected_features"]
-    validation_months = int(params["training"]["validation_months"])
-
-    months = sorted(training_frame["month_start"].unique())
-    valid_months = months[-validation_months:]
-    train_frame = training_frame[~training_frame["month_start"].isin(valid_months)].copy()
-    validation_frame = training_frame[training_frame["month_start"].isin(valid_months)].copy()
-
-    x_train = train_frame[feature_columns]
-    y_train = train_frame["monthly_sales"]
-
-    baseline = GradientBoostingRegressor(random_state=int(params["seed"]))
-    baseline.fit(x_train, y_train)
-    candidates = [CandidateModel(name="gradient_boosting_baseline", model=baseline, feature_columns=feature_columns.copy())]
-
-    if XGBRegressor is not None:
-        xgb_params = params["training"]["xgboost"]
-        xgb = XGBRegressor(
-            n_estimators=int(xgb_params["n_estimators"]),
-            max_depth=int(xgb_params["max_depth"]),
-            learning_rate=float(xgb_params["learning_rate"]),
-            subsample=float(xgb_params["subsample"]),
-            colsample_bytree=float(xgb_params["colsample_bytree"]),
-            random_state=int(params["seed"]),
-            objective="reg:squarederror",
+def train_model(X_train: np.ndarray, y_train: np.ndarray, params: dict):
+    """Train the forecasting model."""
+    try:
+        if X_train.shape[0] != y_train.shape[0]:
+            raise ValueError("The number of samples in X_train and y_train must be the same.")
+        logger.debug("Initializing scaled log-target XGBoost pipeline with parameters: %s", params)
+        model = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (
+                    "regressor",
+                    TransformedTargetRegressor(
+                        regressor=XGBRegressor(
+                            n_estimators=params.get("model_n_estimators", 100),
+                            max_depth=params.get("model_max_depth", 6),
+                            learning_rate=params.get("model_learning_rate", 0.1),
+                            subsample=params.get("model_subsample", 1.0),
+                            colsample_bytree=params.get("model_colsample_bytree", 1.0),
+                            min_child_weight=params.get("model_min_child_weight", 1),
+                            random_state=params.get("random_state", 42),
+                            n_jobs=params.get("n_jobs", 1),
+                            objective="reg:squarederror",
+                        ),
+                        func=np.log1p,
+                        inverse_func=np.expm1,
+                    ),
+                ),
+            ]
         )
-        xgb.fit(x_train, y_train)
-        candidates.append(CandidateModel(name="xgboost", model=xgb, feature_columns=feature_columns.copy()))
-
-    logger.info(
-        "trained candidates | train_rows=%s validation_rows=%s features=%s models=%s",
-        len(train_frame),
-        len(validation_frame),
-        feature_columns,
-        [candidate.name for candidate in candidates],
-    )
-    return candidates, validation_frame
+        logger.debug("Model training started with %d samples", X_train.shape[0])
+        model.fit(X_train, y_train)
+        logger.debug("Model training completed")
+        return model
+    except Exception as error:
+        logger.error("Error during model training: %s", error)
+        raise
 
 
-def predict_next_month(prepared_data: dict[str, object], champion: CandidateModel) -> pd.DataFrame:
-    future_frame = prepared_data["future_frame"].copy()
-    future_frame["predicted_demand"] = champion.model.predict(future_frame[champion.feature_columns])
-    logger.info("predicted next month demand | rows=%s model=%s", len(future_frame), champion.name)
-    return future_frame
+def save_model(model, file_path: str) -> None:
+    """Save the trained model to a file."""
+    try:
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, "wb") as file:
+            pickle.dump(model, file)
+        logger.debug("Model saved to %s", file_path)
+    except Exception as error:
+        logger.error("Error occurred while saving the model: %s", error)
+        raise
 
 
-def log_champion_to_mlflow(champion: CandidateModel, evaluation: dict, params: dict, training_frame: pd.DataFrame) -> CandidateModel:
-    temp_root = Path(".mlflow_tmp")
-    temp_root.mkdir(parents=True, exist_ok=True)
-    os.environ["TMP"] = str(temp_root.resolve())
-    os.environ["TEMP"] = str(temp_root.resolve())
-    tempfile.tempdir = str(temp_root.resolve())
+def main():
+    try:
+        params = load_params(params_path="params.yaml")["model_training"]
+        train_data = load_data("./data/processed/train.csv")
+        X_train = train_data.iloc[:, :-1].values
+        y_train = train_data.iloc[:, -1].values
+        model = train_model(X_train, y_train, params)
+        model_save_path = "models/model.pkl"
+        save_model(model, model_save_path)
+    except Exception as error:
+        logger.error("Failed to complete the model building process: %s", error)
+        print(f"Error: {error}")
 
-    mlflow.set_tracking_uri(params["tracking_uri"])
-    mlflow.set_experiment(params["project_name"])
-    with mlflow.start_run(run_name=champion.name) as run:
-        mlflow.log_params(
-            {
-                "dataset_version": params["dataset_version"],
-                "timezone": params["timezone"],
-                "validation_months": int(params["training"]["validation_months"]),
-                "training_rows": len(training_frame),
-                "selected_features": ",".join(champion.feature_columns),
-            }
-        )
-        mlflow.set_tags(
-            {
-                "environment": "local",
-                "dataset_version": params["dataset_version"],
-                "approval_status": "draft",
-                "source_data": params["dataset"]["source"],
-            }
-        )
-        mlflow.log_metrics(evaluation[champion.name])
 
-        model_dir = Path(".mlflow_tmp") / "artifacts"
-        model_dir.mkdir(parents=True, exist_ok=True)
-        model_path = model_dir / f"{champion.name}.pkl"
-        with model_path.open("wb") as handle:
-            pickle.dump(champion.model, handle)
-        mlflow.log_artifact(str(model_path), artifact_path="model")
-        champion.run_id = run.info.run_id
-        champion.model_uri = f"runs:/{run.info.run_id}/model/{model_path.name}"
-    logger.info("logged champion to mlflow | model=%s run_id=%s", champion.name, champion.run_id)
-    return champion
+if __name__ == "__main__":
+    main()
